@@ -1,24 +1,56 @@
 class TabRedirectCard extends HTMLElement {
 	set hass(hass) {
 		this.style.display = 'none';
-		
+		this._hass = hass;
+		this._schedule();
+	}
+
+	_schedule() {
+		if(this._pending) { return; }
+		this._pending = true;
+		const tryRun = (attempt) => {
+			// Dashboard still loading: wait and try again.
+			if (document.getElementById('ha-launch-screen') || !this._getTabs()) {
+				if (attempt < 100) { // give up after ~20 s
+					setTimeout(() => tryRun(attempt + 1), 200);
+				} else {
+					this._pending = false;
+				}
+				return;
+			}
+			this._pending = false;
+			this._run(this._hass);
+		};
+		tryRun(0);
+	}
+
+	_getUiRoot() {
 		const homeAssistant = document.querySelector('home-assistant');
-		const root = homeAssistant.shadowRoot.querySelector('home-assistant-main').shadowRoot;
-		const sidebarRoot = root.querySelector('ha-sidebar').shadowRoot;
-		const sidebarListbox = sidebarRoot.querySelector('paper-listbox');
-		const panel = root.querySelector('ha-panel-lovelace')
-		if(!panel) { return; }
-		const uiRoot = panel.shadowRoot.querySelector('hui-root')
-		if(!uiRoot) { return; }
-		const isEditing = uiRoot.shadowRoot.querySelector('.edit-mode');
-		if(isEditing) { return; }
-		
-		const tabs = uiRoot.shadowRoot.querySelector('ha-tab-group');
-		const tabList = tabs.tabs;
+		const main = homeAssistant && homeAssistant.shadowRoot && homeAssistant.shadowRoot.querySelector('home-assistant-main');
+		const root = main && main.shadowRoot;
+		const panel = root && root.querySelector('ha-panel-lovelace');
+		const uiRoot = panel && panel.shadowRoot && panel.shadowRoot.querySelector('hui-root');
+		return uiRoot && uiRoot.shadowRoot ? uiRoot : null;
+	}
+
+	_getTabs() {
+		const uiRoot = this._getUiRoot();
+		const tabs = uiRoot && uiRoot.shadowRoot.querySelector('ha-tab-group');
+		return tabs && tabs.tabs && tabs.tabs.length ? tabs.tabs : null;
+	}
+
+	_run(hass) {
+		const uiRoot = this._getUiRoot();
+		if(!uiRoot || !hass) { return; }
+		if(uiRoot.shadowRoot.querySelector('.edit-mode')) { return; }
+		const tabList = this._getTabs();
+		if(!tabList) { return; }
 
 		const userConfigs = this.config.redirect.filter((item) => !item.user || item.user === hass.user.name);
 		userConfigs.forEach((config) => {
-			const state = hass.states[config.entity_id].state;
+			const entity = hass.states[config.entity_id];
+			if (!entity) { return; }
+			const state = entity.state;
 
 			const keyId = `${config.user ?? "any"}-${config.entity_id}`;
 
@@ -34,7 +66,8 @@ class TabRedirectCard extends HTMLElement {
 			// if we should redirect and cache is empty
 			if(state === config.entity_state && (config.force === true || !sessionStorage.getItem(lastRedirectKey))) {
 				sessionStorage.setItem(lastRedirectKey, 'true');
-				tabList[config.redirect_to_tab_index].click();
+				const tab = tabList[config.redirect_to_tab_index];
+				if (tab) { tab.click(); }
 			}
 		});
 	}
@@ -68,4 +101,7 @@ class TabRedirectCard extends HTMLElement {
 		this.config = config;
 	}
 }
-customElements.define('tab-redirect-card', TabRedirectCard);
+
+if (!customElements.get('tab-redirect-card')) {
+	customElements.define('tab-redirect-card', TabRedirectCard);
+}
